@@ -102,7 +102,15 @@ class MainActivity : AppCompatActivity() {
             text = "Treffer löschen"
             setOnClickListener {
                 val prefs = getSharedPreferences("dealprompter", Context.MODE_PRIVATE)
-                prefs.edit().putString("hits", "[]").apply()
+                val searches = JSONArray(prefs.getString("searches", "[]"))
+                for (i in 0 until searches.length()) {
+                    searches.getJSONObject(i).put("initialized", false)
+                }
+                prefs.edit()
+                    .putString("hits", "[]")
+                    .putStringSet("seen_ids", emptySet())
+                    .putString("searches", searches.toString())
+                    .apply()
                 renderLists()
                 Toast.makeText(this@MainActivity, "Trefferliste geleert", Toast.LENGTH_SHORT).show()
             }

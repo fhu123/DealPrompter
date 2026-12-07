@@ -116,6 +116,7 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
                     settings.domStorageEnabled = true
                     settings.loadsImagesAutomatically = false
                     settings.blockNetworkImage = true
+                    settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
                     webViewClient = object : WebViewClient() {
                         private var extracted = false
                         override fun onPageFinished(view: WebView, loadedUrl: String) {
@@ -132,7 +133,7 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
                                     view.destroy()
                                     latch.countDown()
                                 }
-                            }, 2000)
+                            }, 2500)
                         }
                     }
                     loadUrl(url)
@@ -155,22 +156,46 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
     private fun parseKleinanzeigen(html: String): List<JSONObject> {
         val doc = Jsoup.parse(html)
         val list = mutableListOf<JSONObject>()
+        val seenLocal = mutableSetOf<String>()
+
         for (ad in doc.select("article.aditem, li.ad-listitem article")) {
             val adId = ad.attr("data-adid").ifBlank {
                 ad.selectFirst("a[href*=/s-anzeige/]")?.attr("href")?.substringAfterLast("/")?.substringBefore("-") ?: ""
             }
             val link = ad.selectFirst("a.ellipsis") ?: ad.selectFirst("h2 a") ?: ad.selectFirst("a[href*=/s-anzeige/]") ?: continue
-            if (adId.isBlank()) continue
+            val title = link.text().trim().ifBlank { link.attr("title").trim() }
+            if (adId.isBlank() || title.length < 2 || !seenLocal.add(adId)) continue
             val href = link.attr("href")
             val fullUrl = if (href.startsWith("/")) "https://www.kleinanzeigen.de$href" else href
             val price = ad.selectFirst(".aditem-main--middle--price-shipping--price, [class*=price]")?.text() ?: ""
             list.add(JSONObject().apply {
                 put("id", "ka_$adId")
                 put("platform", "kleinanzeigen")
-                put("title", link.text().ifBlank { "Anzeige $adId" })
+                put("title", title)
                 put("price", price)
                 put("url", fullUrl)
             })
+        }
+
+        if (list.isEmpty()) {
+            for (link in doc.select("a[href*=/s-anzeige/]")) {
+                val href = link.attr("href")
+                val idMatch = Regex("/(\\d{6,})-").find(href) ?: continue
+                val adId = idMatch.groupValues[1]
+                val title = link.text().trim().ifBlank { link.attr("title").trim() }
+                if (title.length < 3) continue
+                if (!seenLocal.add(adId)) continue
+                val fullUrl = if (href.startsWith("/")) "https://www.kleinanzeigen.de$href" else href
+                val parentText = link.parent()?.parent()?.text() ?: ""
+                val price = Regex("\\d+[\\d.]*\\s*€(\\s*VB)?|VB|Zu verschenken").find(parentText)?.value ?: ""
+                list.add(JSONObject().apply {
+                    put("id", "ka_$adId")
+                    put("platform", "kleinanzeigen")
+                    put("title", title)
+                    put("price", price)
+                    put("url", fullUrl)
+                })
+            }
         }
         return list
     }
