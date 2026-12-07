@@ -89,6 +89,27 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val hitsHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 24, 0, 8)
+        }
+        val hitsTitle = TextView(this).apply {
+            text = "Gefundene Treffer"
+            textSize = 18f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val clearHitsBtn = Button(this).apply {
+            text = "Treffer löschen"
+            setOnClickListener {
+                val prefs = getSharedPreferences("dealprompter", Context.MODE_PRIVATE)
+                prefs.edit().putString("hits", "[]").apply()
+                renderLists()
+                Toast.makeText(this@MainActivity, "Trefferliste geleert", Toast.LENGTH_SHORT).show()
+            }
+        }
+        hitsHeaderRow.addView(hitsTitle)
+        hitsHeaderRow.addView(clearHitsBtn)
+
         searchListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hitListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -102,7 +123,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(checkNowBtn)
         root.addView(TextView(this).apply { text = "\nAktive Suchen"; textSize = 18f })
         root.addView(searchListContainer)
-        root.addView(TextView(this).apply { text = "\nGefundene Treffer (Antippen öffnet Link)"; textSize = 18f })
+        root.addView(hitsHeaderRow)
         root.addView(hitListContainer)
 
         setContentView(scroll)
