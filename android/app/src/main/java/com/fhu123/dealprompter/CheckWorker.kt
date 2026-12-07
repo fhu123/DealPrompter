@@ -100,9 +100,17 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
         editor.putString("last_status", "$time – ${statusParts.joinToString(" | ")}")
 
         if (changed) {
+            val perPlatform = mutableMapOf<String, MutableList<JSONObject>>()
+            for (i in 0 until hits.length()) {
+                val obj = hits.getJSONObject(i)
+                val p = obj.optString("platform", "other")
+                perPlatform.getOrPut(p) { mutableListOf() }.add(obj)
+            }
             val trimmedHits = JSONArray()
-            val start = maxOf(0, hits.length() - 80)
-            for (i in start until hits.length()) trimmedHits.put(hits.getJSONObject(i))
+            for ((_, list) in perPlatform) {
+                val start = maxOf(0, list.size - 50)
+                for (i in start until list.size) trimmedHits.put(list[i])
+            }
 
             editor
                 .putString("searches", searches.toString())

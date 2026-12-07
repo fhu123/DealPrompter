@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -22,6 +23,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusView: TextView
     private lateinit var searchListContainer: LinearLayout
     private lateinit var hitListContainer: LinearLayout
+    private var selectedHitFilter: String = "alle"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -148,6 +150,18 @@ class MainActivity : AppCompatActivity() {
         hitsHeaderRow.addView(hitsTitle)
         hitsHeaderRow.addView(clearHitsBtn)
 
+        val filterOptions = listOf("alle", "kleinanzeigen", "ebay")
+        val hitFilterSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, filterOptions)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    selectedHitFilter = filterOptions[position]
+                    renderLists()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+
         searchListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hitListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -166,6 +180,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(TextView(this).apply { text = "\nAktive Suchen"; textSize = 18f })
         root.addView(searchListContainer)
         root.addView(hitsHeaderRow)
+        root.addView(hitFilterSpinner)
         root.addView(hitListContainer)
 
         setContentView(scroll)
@@ -234,20 +249,23 @@ class MainActivity : AppCompatActivity() {
 
         val hits = JSONArray(prefs.getString("hits", "[]"))
         hitListContainer.removeAllViews()
-        if (hits.length() == 0) {
-            hitListContainer.addView(TextView(this).apply { text = "Noch keine Treffer gespeichert." })
-            return
-        }
+        var shown = 0
         for (i in hits.length() - 1 downTo 0) {
             val h = hits.getJSONObject(i)
+            val platform = h.getString("platform")
+            if (selectedHitFilter != "alle" && platform != selectedHitFilter) continue
+            shown++
             val tv = TextView(this).apply {
-                text = "[${h.getString("platform")}] ${h.getString("title")} (${h.getString("price")})"
+                text = "[$platform] ${h.getString("title")} (${h.getString("price")})"
                 setPadding(0, 16, 0, 16)
                 setOnClickListener {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(h.getString("url"))))
                 }
             }
             hitListContainer.addView(tv)
+        }
+        if (shown == 0) {
+            hitListContainer.addView(TextView(this).apply { text = "Keine Treffer für diesen Filter." })
         }
     }
 
