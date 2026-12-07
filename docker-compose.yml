@@ -1,0 +1,13 @@
+services:
+  suchagent:
+    build: .
+    container_name: suchagent
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./data:/data
+    env_file:
+      - .env
+    environment:
+      - TZ=Europe/Berlin
+    restart: unless-stopped

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suchagent</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #121212; color: #e5e5e5; max-width: 960px; margin: 0 auto; padding: 16px; }
+    h1, h2 { margin-top: 0; }
+    .card { background: #1e1e1e; border: 1px solid #333; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+    input, select, button { background: #2a2a2a; color: #fff; border: 1px solid #444; border-radius: 6px; padding: 8px 10px; font-size: 14px; }
+    input[type="text"], input[type="url"] { flex: 1; min-width: 160px; }
+    button { cursor: pointer; background: #2563eb; border-color: #2563eb; font-weight: 600; }
+    button.sec { background: #333; border-color: #555; }
+    button.del { background: #991b1b; border-color: #991b1b; padding: 4px 8px; font-size: 12px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tab { padding: 8px 14px; border-radius: 6px; text-decoration: none; color: #ccc; background: #1e1e1e; border: 1px solid #333; }
+    .tab.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+    .hit { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #2c2c2c; }
+    .hit a { color: #60a5fa; text-decoration: none; font-weight: 600; }
+    .badge { font-size: 11px; padding: 2px 6px; border-radius: 4px; margin-right: 6px; font-weight: bold; }
+    .ka { background: #65a30d; color: #fff; }
+    .eb { background: #ca8a04; color: #fff; }
+    .meta { font-size: 13px; color: #aaa; margin-top: 3px; }
+  </style>
+</head>
+<body>
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+    <h1>Suchagent</h1>
+    <div style="font-size:13px; color:#aaa;">
+      Push: <strong>{{ notify_type }}</strong> | Intervall: {{ interval }}s
+      <form method="post" action="/check-now" style="display:inline; margin-left:8px;">
+        <button type="submit" class="sec">Jetzt prüfen</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Neue Suche anlegen</h2>
+    <form method="post" action="/add">
+      <div class="row">
+        <select name="platform">
+          <option value="kleinanzeigen">Kleinanzeigen</option>
+          <option value="ebay">eBay</option>
+        </select>
+        <input type="text" name="name" placeholder="Name (z.B. RX 6800 XT)">
+        <input type="text" name="query" placeholder="Suchbegriff">
+      </div>
+      <div class="row">
+        <input type="text" name="min_price" placeholder="Preis ab (€)" style="max-width:120px;">
+        <input type="text" name="max_price" placeholder="Preis bis (€)" style="max-width:120px;">
+        <input type="text" name="plz" placeholder="PLZ (für eBay)" style="max-width:140px;">
+      </div>
+      <div class="row">
+        <input type="url" name="custom_url" placeholder="Oder direkt fertige Filter-URL von Kleinanzeigen / eBay einfügen">
+        <button type="submit">Speichern</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Aktive Suchen ({{ searches|length }})</h2>
+    {% for s in searches %}
+      <div class="hit">
+        <div>
+          <span class="badge {{ 'ka' if s.platform == 'kleinanzeigen' else 'eb' }}">{{ s.platform }}</span>
+          <a href="{{ s.url }}" target="_blank">{{ s.name }}</a>
+        </div>
+        <form method="post" action="/delete/{{ s.id }}">
+          <button type="submit" class="del">Löschen</button>
+        </form>
+      </div>
+    {% else %}
+      <div class="meta">Noch keine Suchen angelegt.</div>
+    {% endfor %}
+  </div>
+
+  <div class="tabs">
+    <a href="/?tab=all" class="tab {{ 'active' if tab == 'all' else '' }}">Alle</a>
+    <a href="/?tab=kleinanzeigen" class="tab {{ 'active' if tab == 'kleinanzeigen' else '' }}">Kleinanzeigen</a>
+    <a href="/?tab=ebay" class="tab {{ 'active' if tab == 'ebay' else '' }}">eBay</a>
+  </div>
+
+  <div class="card">
+    {% for h in hits %}
+      <div class="hit">
+        <div>
+          <span class="badge {{ 'ka' if h.platform == 'kleinanzeigen' else 'eb' }}">{{ h.platform }}</span>
+          <a href="{{ h.url }}" target="_blank">{{ h.title }}</a>
+          <div class="meta">{{ h.price }} {% if h.location %}• {{ h.location }}{% endif %} • {{ h.found_at }}</div>
+        </div>
+        <form method="post" action="/hide/{{ h.id }}">
+          <button type="submit" class="sec" style="padding:4px 8px; font-size:12px;">Ausblenden</button>
+        </form>
+      </div>
+    {% else %}
+      <div class="meta">Noch keine Treffer vorhanden.</div>
+    {% endfor %}
+  </div>
+</body>
+</html>
