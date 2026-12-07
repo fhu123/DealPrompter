@@ -13,6 +13,10 @@ import android.webkit.WebViewClient
 import androidx.core.app.NotificationCompat
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -24,11 +28,17 @@ import java.util.concurrent.TimeUnit
 
 class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences("dealprompter", Context.MODE_PRIVATE)
         val searches = JSONArray(prefs.getString("searches", "[]"))
         val seen = prefs.getStringSet("seen_ids", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
         val hits = JSONArray(prefs.getString("hits", "[]"))
+        val ntfyTopic = prefs.getString("ntfy_topic", "")?.trim() ?: ""
 
         val time = SimpleDateFormat("HH:mm:ss", Locale.GERMANY).format(Date())
         if (searches.length() == 0) {
@@ -67,13 +77,13 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
                         changed = true
                         hits.put(item)
                         if (initialized) {
-                            sendNotification(
-                                platform,
-                                item.getString("title"),
-                                item.getString("price"),
-                                item.getString("url"),
-                                id.hashCode()
-                            )
+                            val title = item.getString("title")
+                            val price = item.getString("price")
+                            val itemUrl = item.getString("url")
+                            sendNotification(platform, title, price, itemUrl, id.hashCode())
+                            if (ntfyTopic.isNotBlank()) {
+                                sendNtfy(ntfyTopic, platform, title, price, itemUrl)
+                            }
                         }
                     }
                 }
@@ -242,5 +252,20 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
             .build()
 
         nm.notify(notifId, notif)
+    }
+
+    private fun sendNtfy(topic: String, platform: String, title: String, price: String, url: String) {
+        try {
+            val tag = if (platform == "kleinanzeigen") "Kleinanzeigen" else "eBay"
+            val bodyText = "$title\n${price.ifBlank { "Preis k.A." }}\n$url"
+            val req = Request.Builder()
+                .url("https://ntfy.sh/$topic")
+                .header("Title", "DealPrompter [$tag]")
+                .header("Click", url)
+                .post(bodyText.toRequestBody("text/plain; charset=utf-8".toMediaType()))
+                .build()
+            httpClient.newCall(req).execute().close()
+        } catch (_: Exception) {
+        }
     }
 }

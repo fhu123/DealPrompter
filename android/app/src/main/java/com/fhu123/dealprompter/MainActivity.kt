@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -31,7 +32,9 @@ class MainActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
 
-        scheduleBackgroundWork()
+        val prefs = getSharedPreferences("dealprompter", Context.MODE_PRIVATE)
+        val savedInterval = prefs.getLong("poll_interval_min", 15L)
+        scheduleBackgroundWork(savedInterval, ExistingPeriodicWorkPolicy.KEEP)
 
         val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
@@ -43,6 +46,34 @@ class MainActivity : AppCompatActivity() {
         statusView = TextView(this).apply {
             text = "Status: Bereit"
             setPadding(0, 0, 0, 16)
+        }
+
+        val intervalInput = EditText(this).apply {
+            hint = "Prüfintervall in Minuten (min. 15)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(savedInterval.toString())
+        }
+        val ntfyInput = EditText(this).apply {
+            hint = "ntfy-Kanal (optional, z.B. mein-kanal-123)"
+            setText(prefs.getString("ntfy_topic", ""))
+        }
+        val saveSettingsBtn = Button(this).apply {
+            text = "Einstellungen speichern"
+            setOnClickListener {
+                val rawMin = intervalInput.text.toString().trim().toLongOrNull() ?: 15L
+                val cleanMin = maxOf(15L, rawMin)
+                intervalInput.setText(cleanMin.toString())
+                val topic = ntfyInput.text.toString().trim()
+
+                prefs.edit()
+                    .putLong("poll_interval_min", cleanMin)
+                    .putString("ntfy_topic", topic)
+                    .apply()
+
+                scheduleBackgroundWork(cleanMin, ExistingPeriodicWorkPolicy.UPDATE)
+                val msg = if (topic.isNotBlank()) "Gespeichert: alle $cleanMin Min. + ntfy" else "Gespeichert: alle $cleanMin Min."
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            }
         }
 
         val spinner = Spinner(this).apply {
@@ -101,7 +132,6 @@ class MainActivity : AppCompatActivity() {
         val clearHitsBtn = Button(this).apply {
             text = "Treffer löschen"
             setOnClickListener {
-                val prefs = getSharedPreferences("dealprompter", Context.MODE_PRIVATE)
                 val searches = JSONArray(prefs.getString("searches", "[]"))
                 for (i in 0 until searches.length()) {
                     searches.getJSONObject(i).put("initialized", false)
@@ -122,7 +152,11 @@ class MainActivity : AppCompatActivity() {
         hitListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         root.addView(statusView)
-        root.addView(TextView(this).apply { text = "Neue Suche"; textSize = 18f })
+        root.addView(TextView(this).apply { text = "Einstellungen"; textSize = 18f })
+        root.addView(intervalInput)
+        root.addView(ntfyInput)
+        root.addView(saveSettingsBtn)
+        root.addView(TextView(this).apply { text = "\nNeue Suche"; textSize = 18f })
         root.addView(spinner)
         root.addView(queryInput)
         root.addView(maxPriceInput)
@@ -217,12 +251,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun scheduleBackgroundWork() {
-        val req = PeriodicWorkRequestBuilder<CheckWorker>(15, TimeUnit.MINUTES)
+    private fun scheduleBackgroundWork(intervalMinutes: Long, policy: ExistingPeriodicWorkPolicy) {
+        val req = PeriodicWorkRequestBuilder<CheckWorker>(maxOf(15L, intervalMinutes), TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
-            "dealprompter_check", ExistingPeriodicWorkPolicy.KEEP, req
+            "dealprompter_check", policy, req
         )
     }
 
