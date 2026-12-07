@@ -1,3 +1,5 @@
+# DealPrompter
+
 Ein ultraleichter, selbstgehosteter Suchagent für **Kleinanzeigen.de** und **eBay.de** mit schlankem Dark-Mode-WebUI und kostenlosen Push-Benachrichtigungen – optimiert für Einplatinencomputer (Armbian, Raspberry Pi, TV-Boxen) und Docker.
 
 ## Features
