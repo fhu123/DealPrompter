@@ -6,25 +6,23 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.core.app.NotificationCompat
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
 
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences("dealprompter", Context.MODE_PRIVATE)
@@ -49,27 +47,19 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
             val initialized = s.optBoolean("initialized", false)
 
             try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    .header("Accept-Language", "de-DE,de;q=0.9")
-                    .build()
-
-                var httpCode = 0
-                val html = client.newCall(req).execute().use { resp ->
-                    httpCode = resp.code
-                    if (!resp.isSuccessful) return@use null
-                    resp.body?.string()
-                }
-
-                if (html == null) {
-                    statusParts.add("$name: HTTP $httpCode")
+                val html = fetchWithWebView(url)
+                if (html.isNullOrBlank()) {
+                    statusParts.add("$name: Timeout/Leer")
                     continue
                 }
 
                 val found = if (platform == "kleinanzeigen") parseKleinanzeigen(html) else parseEbay(html)
-                statusParts.add("$name: ${found.size} gefunden")
+                if (found.isEmpty()) {
+                    val pageTitle = Jsoup.parse(html).title().take(35)
+                    statusParts.add("$name: 0 ($pageTitle)")
+                } else {
+                    statusParts.add("$name: ${found.size} gefunden")
+                }
 
                 for (item in found) {
                     val id = item.getString("id")
@@ -113,20 +103,71 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
         return Result.success()
     }
 
+    private fun fetchWithWebView(url: String): String? {
+        val latch = CountDownLatch(1)
+        var resultHtml: String? = null
+        val handler = Handler(Looper.getMainLooper())
+        var webView: WebView? = null
+
+        handler.post {
+            try {
+                webView = WebView(applicationContext).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadsImagesAutomatically = false
+                    settings.blockNetworkImage = true
+                    webViewClient = object : WebViewClient() {
+                        private var extracted = false
+                        override fun onPageFinished(view: WebView, loadedUrl: String) {
+                            if (extracted) return
+                            extracted = true
+                            handler.postDelayed({
+                                view.evaluateJavascript("document.documentElement.outerHTML") { raw ->
+                                    try {
+                                        if (raw != null && raw != "null") {
+                                            resultHtml = JSONArray("[$raw]").getString(0)
+                                        }
+                                    } catch (_: Exception) {
+                                    }
+                                    view.destroy()
+                                    latch.countDown()
+                                }
+                            }, 2000)
+                        }
+                    }
+                    loadUrl(url)
+                }
+            } catch (_: Exception) {
+                latch.countDown()
+            }
+        }
+
+        latch.await(20, TimeUnit.SECONDS)
+        handler.post {
+            try {
+                webView?.destroy()
+            } catch (_: Exception) {
+            }
+        }
+        return resultHtml
+    }
+
     private fun parseKleinanzeigen(html: String): List<JSONObject> {
         val doc = Jsoup.parse(html)
         val list = mutableListOf<JSONObject>()
-        for (ad in doc.select("article.aditem")) {
-            val adId = ad.attr("data-adid")
-            val link = ad.selectFirst("a.ellipsis") ?: ad.selectFirst("h2 a") ?: continue
+        for (ad in doc.select("article.aditem, li.ad-listitem article")) {
+            val adId = ad.attr("data-adid").ifBlank {
+                ad.selectFirst("a[href*=/s-anzeige/]")?.attr("href")?.substringAfterLast("/")?.substringBefore("-") ?: ""
+            }
+            val link = ad.selectFirst("a.ellipsis") ?: ad.selectFirst("h2 a") ?: ad.selectFirst("a[href*=/s-anzeige/]") ?: continue
             if (adId.isBlank()) continue
             val href = link.attr("href")
             val fullUrl = if (href.startsWith("/")) "https://www.kleinanzeigen.de$href" else href
-            val price = ad.selectFirst(".aditem-main--middle--price-shipping--price")?.text() ?: ""
+            val price = ad.selectFirst(".aditem-main--middle--price-shipping--price, [class*=price]")?.text() ?: ""
             list.add(JSONObject().apply {
                 put("id", "ka_$adId")
                 put("platform", "kleinanzeigen")
-                put("title", link.text())
+                put("title", link.text().ifBlank { "Anzeige $adId" })
                 put("price", price)
                 put("url", fullUrl)
             })
@@ -137,12 +178,12 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
     private fun parseEbay(html: String): List<JSONObject> {
         val doc = Jsoup.parse(html)
         val list = mutableListOf<JSONObject>()
-        for (li in doc.select("li.s-item")) {
-            val link = li.selectFirst("a.s-item__link") ?: continue
-            val title = li.selectFirst(".s-item__title")?.text() ?: continue
+        for (li in doc.select("li.s-item, li.s-card")) {
+            val link = li.selectFirst("a.s-item__link, a[href*=/itm/]") ?: continue
+            val title = li.selectFirst(".s-item__title, .s-card__title, h3")?.text() ?: continue
             if (title.isBlank() || title.lowercase().startsWith("shop on ebay")) continue
             val cleanUrl = link.attr("href").substringBefore("?")
-            val price = li.selectFirst(".s-item__price")?.text() ?: ""
+            val price = li.selectFirst(".s-item__price, .s-card__price")?.text() ?: ""
             list.add(JSONObject().apply {
                 put("id", "eb_${cleanUrl.hashCode()}")
                 put("platform", "ebay")
