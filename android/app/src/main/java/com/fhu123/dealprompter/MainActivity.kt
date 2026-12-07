@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var statusView: TextView
     private lateinit var searchListContainer: LinearLayout
     private lateinit var hitListContainer: LinearLayout
 
@@ -38,6 +39,11 @@ class MainActivity : AppCompatActivity() {
             setPadding(32, 32, 32, 32)
         }
         scroll.addView(root)
+
+        statusView = TextView(this).apply {
+            text = "Status: Bereit"
+            setPadding(0, 0, 0, 16)
+        }
 
         val spinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("kleinanzeigen", "ebay"))
@@ -70,22 +76,23 @@ class MainActivity : AppCompatActivity() {
                 queryInput.text.clear()
                 maxPriceInput.text.clear()
                 urlInput.text.clear()
-                runCheckNow()
                 renderLists()
+                runCheckNow()
             }
         }
 
         val checkNowBtn = Button(this).apply {
             text = "Jetzt prüfen"
             setOnClickListener {
+                statusView.text = "Status: Prüfe..."
                 runCheckNow()
-                Toast.makeText(this@MainActivity, "Prüfung gestartet...", Toast.LENGTH_SHORT).show()
             }
         }
 
         searchListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         hitListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+        root.addView(statusView)
         root.addView(TextView(this).apply { text = "Neue Suche"; textSize = 18f })
         root.addView(spinner)
         root.addView(queryInput)
@@ -102,10 +109,15 @@ class MainActivity : AppCompatActivity() {
         renderLists()
     }
 
+    override fun onResume() {
+        super.onResume()
+        renderLists()
+    }
+
     private fun buildUrl(platform: String, query: String, maxPrice: String): String {
         return if (platform == "kleinanzeigen") {
             val slug = query.lowercase().replace(Regex("[^a-z0-9äöüß]+"), "-").trim('-')
-            val pricePart = if (maxPrice.isNotBlank()) "preis::$maxPrice/" else ""
+            val pricePart = if (maxPrice.isNotBlank()) "preis:0:$maxPrice/" else ""
             "https://www.kleinanzeigen.de/s-${pricePart}${slug}/k0"
         } else {
             val enc = URLEncoder.encode(query, "UTF-8")
@@ -137,6 +149,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderLists() {
         val prefs = getSharedPreferences("dealprompter", Context.MODE_PRIVATE)
+        statusView.text = "Status: ${prefs.getString("last_status", "Bereit")}"
+
         val searches = JSONArray(prefs.getString("searches", "[]"))
         searchListContainer.removeAllViews()
         for (i in 0 until searches.length()) {
@@ -157,6 +171,10 @@ class MainActivity : AppCompatActivity() {
 
         val hits = JSONArray(prefs.getString("hits", "[]"))
         hitListContainer.removeAllViews()
+        if (hits.length() == 0) {
+            hitListContainer.addView(TextView(this).apply { text = "Noch keine Treffer gespeichert." })
+            return
+        }
         for (i in hits.length() - 1 downTo 0) {
             val h = hits.getJSONObject(i)
             val tv = TextView(this).apply {
@@ -181,6 +199,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun runCheckNow() {
         val req = OneTimeWorkRequestBuilder<CheckWorker>().build()
-        WorkManager.getInstance(this).enqueue(req)
+        val wm = WorkManager.getInstance(this)
+        wm.enqueue(req)
+        wm.getWorkInfoByIdLiveData(req.id).observe(this) { info ->
+            if (info != null && info.state.isFinished) {
+                renderLists()
+            }
+        }
     }
 }
