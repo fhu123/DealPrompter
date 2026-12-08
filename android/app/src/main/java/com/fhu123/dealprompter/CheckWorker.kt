@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.app.NotificationCompat
@@ -57,7 +58,9 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
             val initialized = s.optBoolean("initialized", false)
 
             try {
-                val html = fetchWithWebView(url)
+                // Desktop-UA nur für Kleinanzeigen; eBay bekommt den echten nativen Android-UA
+                val useDesktopUa = (platform == "kleinanzeigen")
+                val html = fetchWithWebView(url, useDesktopUa)
                 if (html.isNullOrBlank()) {
                     statusParts.add("$name: Timeout/Leer")
                     continue
@@ -121,7 +124,7 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
         return Result.success()
     }
 
-    private fun fetchWithWebView(url: String): String? {
+    private fun fetchWithWebView(url: String, useDesktopUa: Boolean): String? {
         val latch = CountDownLatch(1)
         var resultHtml: String? = null
         val handler = Handler(Looper.getMainLooper())
@@ -129,12 +132,16 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
 
         handler.post {
             try {
+                CookieManager.getInstance().setAcceptCookie(true)
                 webView = WebView(applicationContext).apply {
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.loadsImagesAutomatically = false
-                    settings.blockNetworkImage = true
-                    settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                    if (useDesktopUa) {
+                        settings.loadsImagesAutomatically = false
+                        settings.blockNetworkImage = true
+                        settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                    }
                     webViewClient = object : WebViewClient() {
                         private var extracted = false
                         override fun onPageFinished(view: WebView, loadedUrl: String) {
@@ -151,7 +158,7 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
                                     view.destroy()
                                     latch.countDown()
                                 }
-                            }, 2500)
+                            }, 3000)
                         }
                     }
                     loadUrl(url)
@@ -161,7 +168,7 @@ class CheckWorker(context: Context, params: WorkerParameters) : Worker(context, 
             }
         }
 
-        latch.await(20, TimeUnit.SECONDS)
+        latch.await(22, TimeUnit.SECONDS)
         handler.post {
             try {
                 webView?.destroy()
